@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main]
 
+cancel_previous: true
+
 jobs:
   backend:
     image: golang:1.26
