@@ -1,0 +1,41 @@
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    image: golang:1.26
+    runs-on: [linux]
+    timeout: 20m
+    steps:
+      - restore_cache: go-${{ hashFiles("go.sum") }}
+      - run: go vet ./...
+      - run: go test -short -count=1 ./internal/...
+      - name: Build
+        run: |
+          set -eu
+          mkdir -p dist
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/nikode-api ./cmd/nikode-api
+      - save_cache:
+          key: go-${{ hashFiles("go.sum") }}
+          paths: [/go/pkg/mod, /root/.cache/go-build]
+      - upload_artifact:
+          name: backend
+          path: dist
+
+  deploy:
+    needs: [backend]
+    if: branch == "main" && trigger != "pull_request"
+    environment: prod
+    concurrency: deploy-prod
+    executor: host
+    runs-on: [dev]
+    checkout: false
+    timeout: 10m
+    steps:
+      - download_artifact:
+          name: backend
+          path: out
+      - run: sudo -n /usr/local/sbin/deploy-nikode-api "$PWD/out"

@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+[ $# -eq 1 ] || { echo "usage: deploy-nikode-api <staging dir>"; exit 2; }
+SRC=$(realpath -e "$1")
+case "$SRC" in /var/lib/nikoci-agent/work/*) ;; *) echo "refusing staging dir outside the nikoci work dir: $SRC"; exit 1 ;; esac
+
+D=/opt/nikode-api
+OWNER=nikode
+BIN=nikode-api
+SVC=nikode-api
+WEB_SRC=
+WEB=
+
+for f in "dist/$BIN" ${WEB:+"$WEB_SRC/index.html"}; do
+  [ -e "$SRC/$f" ] || { echo "missing $f"; exit 1; }
+  [ ! -L "$SRC/$f" ] || { echo "refusing symlink $f"; exit 1; }
+done
+TS=$(date +%Y%m%d-%H%M%S)
+
+if cmp -s "$SRC/dist/$BIN" "$D/$BIN"; then
+  echo "$BIN unchanged"
+else
+  if [ -e "$D/$BIN" ]; then cp -a "$D/$BIN" "$D/$BIN.bak-$TS"; fi
+  install -o "$OWNER" -g "$OWNER" -m 0755 "$SRC/dist/$BIN" "$D/$BIN.new"
+  mv -f "$D/$BIN.new" "$D/$BIN"
+  ls -1t "$D/$BIN".bak-* 2>/dev/null | tail -n +6 | xargs -r rm -f || true
+  echo "$BIN installed (backup $BIN.bak-$TS)"
+  systemctl restart "$SVC"
+  sleep 5
+  if systemctl is-active --quiet "$SVC"; then
+    echo "$SVC is running"
+  else
+    echo "$SVC failed to start, rolling back"
+    journalctl -u "$SVC" -n 20 --no-pager -o cat || true
+    if [ -e "$D/$BIN.bak-$TS" ]; then
+      cp -a "$D/$BIN.bak-$TS" "$D/$BIN"
+      systemctl restart "$SVC" || true
+    fi
+    exit 1
+  fi
+fi
+
+if [ -n "$WEB" ]; then
+  install -d -o root -g root -m 0755 "$WEB"
+  rsync -rt --delete --no-links --chmod=D755,F644 "$SRC/$WEB_SRC/" "$WEB/"
+  chown -R root:root "$WEB"
+  echo "frontend synced to $WEB"
+fi
+echo "deploy done"
